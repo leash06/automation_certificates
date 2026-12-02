@@ -144,14 +144,21 @@ def find_already_sent(people, template_key, history_file=HISTORY_FILE):
     return [person for person in people if person["email"].lower() in emails_sent_before]
 
 
-def send_certificates(generated_people, messages, template_key, env_file=ENV_FILE, history_file=HISTORY_FILE):
-    """Email each person their PDF. Returns (sent, failed)."""
+def send_certificates(generated_people, messages, template_key, env_file=ENV_FILE, history_file=HISTORY_FILE, on_progress=None):
+    """Email each person their PDF. Returns (sent, failed).
+
+    on_progress(done, sent, failed), if given, is called before each person.
+    The app uses it to show progress, and it is also the only moment a
+    cancel can stop the batch, so an email is never stopped half-sent.
+    """
     sender, password = load_gmail_credentials(env_file)
     check_gmail_login(sender, password)
 
     sent = []
     failed = []
     for number, person in enumerate(generated_people):
+        if on_progress:
+            on_progress(number, sent, failed)
         try:
             email = build_email(sender, person, messages)
         except OSError as error:

@@ -181,3 +181,33 @@ def test_real_network_problem_says_could_not_reach(monkeypatch, tmp_path):
     monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", no_network)
     with pytest.raises(ValueError, match="Could not reach Gmail"):
         send(make_people(tmp_path), tmp_path)
+
+
+def test_progress_is_reported_before_each_person(tmp_path):
+    reports = []
+    mailer.send_certificates(
+        make_people(tmp_path, count=3), MESSAGES, "template-a",
+        env_file=tmp_path / ".env", history_file=tmp_path / "history.csv",
+        on_progress=lambda done, sent, failed: reports.append((done, len(sent))),
+    )
+    assert reports == [(0, 0), (1, 1), (2, 2)]
+
+
+def test_cancel_stops_between_emails_and_keeps_history(tmp_path):
+    # In the app, a Cancel click makes Streamlit raise inside on_progress.
+    class Cancelled(BaseException):
+        pass
+
+    def cancel_after_first(done, sent, failed):
+        if done == 1:
+            raise Cancelled
+
+    with pytest.raises(Cancelled):
+        mailer.send_certificates(
+            make_people(tmp_path, count=3), MESSAGES, "template-a",
+            env_file=tmp_path / ".env", history_file=tmp_path / "history.csv",
+            on_progress=cancel_after_first,
+        )
+    assert [email["To"] for email in FakeGmail.sent_emails] == ["p0@example.com"]
+    # The one email that did go out is remembered, so it is not sent twice.
+    assert "p0@example.com" in (tmp_path / "history.csv").read_text(encoding="utf-8")

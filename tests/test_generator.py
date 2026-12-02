@@ -3,7 +3,7 @@ import zipfile
 
 from PIL import Image
 
-from generator import FONTS_FOLDER, draw_name, fit_font, generate_certificates, safe_file_name, zip_certificates
+from generator import FONTS_FOLDER, draw_name, fit_font, font_sample, generate_certificates, safe_file_name, zip_certificates
 
 FONT_PATH = FONTS_FOLDER / "Montserrat-Regular.ttf"
 
@@ -110,3 +110,19 @@ def test_zip_contains_every_certificate(tmp_path):
 
     archive = zipfile.ZipFile(io.BytesIO(zip_certificates(generated)))
     assert sorted(archive.namelist()) == ["Amina_Bello.pdf", "Helene_Munoz.pdf"]
+
+
+def test_font_sample_matches_the_full_certificate():
+    # The sample must show exactly what that strip of the real certificate looks like.
+    template = Image.new("RGB", (2000, 1000), "white")
+    sample = font_sample(template, "Amina Bello", SETTINGS)
+    certificate = draw_name(template, "Amina Bello", SETTINGS)
+    left, top = 1000 - 450, 500 - 100
+    assert sample.tobytes() == certificate.crop((left, top, left + sample.width, top + sample.height)).tobytes()
+
+
+def test_font_sample_near_the_edge_stays_inside_the_template():
+    template = Image.new("RGB", (2000, 1000), "white")
+    sample = font_sample(template, "Amina", {**SETTINGS, "anchor": [50, 30]})
+    assert sample.width <= 2000 and sample.height <= 1000
+    assert ink_box(sample) is not None

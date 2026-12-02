@@ -19,7 +19,7 @@ import streamlit as st
 from PIL import Image, ImageColor, ImageDraw
 
 from font_library import add_font_file, available_fonts, download_google_font, font_display_name
-from generator import MIN_FONT_SIZE, draw_name, generate_certificates, write_name, zip_certificates
+from generator import MIN_FONT_SIZE, draw_name, font_sample, generate_certificates, write_name, zip_certificates
 from mailer import find_already_sent, send_certificates
 from people_loader import EMAIL_HEADERS, NAME_HEADERS, clean_people, find_column, read_people_table
 from placement_canvas import image_data_url, placement_canvas
@@ -394,6 +394,23 @@ def add_font_popover():
                 st.error(str(error))
 
 
+@st.dialog("Compare fonts", width="large")
+def compare_fonts(template):
+    # A dialog only runs while it is open, so drawing every font does not
+    # slow down the editor the rest of the time.
+    st.caption("Your name, in every font, on your certificate. Pick the one that matches best.")
+    name = st.session_state.test_name or DEFAULT_TEST_NAME
+    for font_file in available_fonts():
+        settings = {**current_settings(), "font_file": font_file}
+        sample_box, button_box = st.columns([4, 1], vertical_alignment="center")
+        sample_box.image(font_sample(template, name, settings), caption=font_display_name(font_file))
+        is_current = font_file == st.session_state.font_file
+        if button_box.button("Selected" if is_current else "Use", key=f"use_{font_file}", disabled=is_current, width="stretch"):
+            st.session_state.pending_font_file = font_file
+            # A full rerun closes the dialog and applies the new font.
+            st.rerun()
+
+
 def placement_toolbar(template):
     """Mouse mode and centring buttons, in one row above the preview."""
     with st.container(horizontal=True, vertical_alignment="center"):
@@ -473,6 +490,8 @@ def design_editor_content(template, key):
         text_tab, template_tab = st.tabs(["Text", "Template"])
         with text_tab:
             st.selectbox("Font", available_fonts(), key="font_file", format_func=font_display_name)
+            if st.button("Compare fonts", icon=":material/compare:", width="stretch"):
+                compare_fonts(template)
             add_font_popover()
             size_box, colour_box = st.columns([3, 2], vertical_alignment="bottom")
             size_box.number_input("Size", min_value=MIN_FONT_SIZE, max_value=MAX_FONT_SIZE, step=5, key="font_size")
@@ -655,14 +674,49 @@ def create_certificates(template, people):
     return generated
 
 
-def send_emails(recipients):
-    """Return (sent, failed), or None if sending could not start (message shown)."""
+def send_emails(recipients, already_sent):
+    """Send, and keep the results for the report. Returns False if sending could not start.
+
+    already_sent is who received it before (when resending), so the report
+    counts them too.
+    """
+    progress_bar = st.progress(0.0, text=f"Sending {len(recipients)} emails... about 2 seconds per person.")
+    st.button("Cancel sending", icon=":material/cancel:", on_click=cancel_sending)
+
+    def show_progress(done, sent, failed):
+        # Kept in session_state so cancel_sending() knows who was already done.
+        st.session_state.send_progress = {
+            "recipients": recipients, "done": done, "sent": sent, "failed": failed, "already_sent": already_sent,
+        }
+        # Drawing this is also where Streamlit stops the batch after a
+        # Cancel click: between two emails, never in the middle of one.
+        progress_bar.progress(done / len(recipients), text=f"Sending... {done} of {len(recipients)} done")
+
     try:
-        with st.spinner(f"Sending {len(recipients)} emails... about 2 seconds per person."):
-            return send_certificates(recipients, current_messages(), st.session_state.template_key)
+        sent, failed = send_certificates(recipients, current_messages(), st.session_state.template_key, on_progress=show_progress)
     except ValueError as error:
+        st.session_state.pop("send_progress", None)
         st.error(str(error))
-        return None
+        return False
+    st.session_state.pop("send_progress", None)
+    st.session_state.email_sent = already_sent + sent
+    st.session_state.email_failed = failed
+    return True
+
+
+def cancel_sending():
+    """Stop the batch and show the report; people not reached can be resent later."""
+    progress = st.session_state.pop("send_progress", None)
+    if progress is None:
+        return  # the batch finished just before the click; nothing to cancel
+    not_sent = [
+        {**person, "reason": "Not sent: sending was cancelled"}
+        for person in progress["recipients"][progress["done"]:]
+    ]
+    logger.info("Sending cancelled after %d of %d emails", progress["done"], len(progress["recipients"]))
+    st.session_state.email_sent = progress["already_sent"] + progress["sent"]
+    st.session_state.email_failed = progress["failed"] + not_sent
+    go_to("report")
 
 
 def skip_people_already_sent(people):
@@ -698,9 +752,7 @@ def email_card(template, people):
             send_clicked = st.button(f"Send {len(recipients)} emails", icon=":material/send:", type="primary", disabled=not recipients)
         if send_clicked:
             generated = create_certificates(template, recipients)
-            result = send_emails(generated) if generated else None
-            if result:
-                st.session_state.email_sent, st.session_state.email_failed = result
+            if generated and send_emails(generated, already_sent=[]):
                 go_to("report")
                 st.rerun()
 
@@ -789,11 +841,7 @@ def report_page():
         )
     if resend_clicked:
         logger.info("Resending to %d failed recipients", len(email_failed))
-        result = send_emails(email_failed)
-        if result:
-            newly_sent, still_failed = result
-            st.session_state.email_sent = st.session_state.email_sent + newly_sent
-            st.session_state.email_failed = still_failed
+        if send_emails(email_failed, already_sent=st.session_state.email_sent):
             # The counts above were drawn before the resend; redraw them.
             st.rerun()
 

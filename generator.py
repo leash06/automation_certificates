@@ -75,6 +75,27 @@ def write_name(image, name, settings, scale=1):
     )
 
 
+def font_sample(template, name, settings):
+    """Return the strip of the certificate around the anchor, with the name drawn on it.
+
+    Used to compare fonts side by side. Only a small piece of the template is
+    drawn on, so showing every font stays fast even on a 300 DPI template.
+    """
+    anchor_x, anchor_y = settings["anchor"]
+    # Wide enough for the longest allowed name, tall enough for one line.
+    half_width = settings["max_width"] // 2 + settings["font_size"] // 2
+    half_height = settings["font_size"]
+    left = max(0, anchor_x - half_width)
+    top = max(0, anchor_y - half_height)
+    right = min(template.width, anchor_x + half_width)
+    bottom = min(template.height, anchor_y + half_height)
+
+    sample = template.crop((left, top, right, bottom)).convert("RGB")
+    # The anchor moves with the crop: it is now measured from the strip's corner.
+    write_name(sample, name, {**settings, "anchor": [anchor_x - left, anchor_y - top]})
+    return sample
+
+
 def safe_file_name(name):
     """Turn 'Hélène Muñoz' into 'Helene_Munoz.pdf'."""
     # NFKD splits 'é' into 'e' + an accent mark; encoding to ASCII drops the mark.
