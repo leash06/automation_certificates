@@ -211,3 +211,28 @@ def test_cancel_stops_between_emails_and_keeps_history(tmp_path):
     assert [email["To"] for email in FakeGmail.sent_emails] == ["p0@example.com"]
     # The one email that did go out is remembered, so it is not sent twice.
     assert "p0@example.com" in (tmp_path / "history.csv").read_text(encoding="utf-8")
+
+
+def test_test_email_goes_to_hr_not_to_the_person(tmp_path):
+    person = make_people(tmp_path, count=1)[0]
+    address = mailer.send_test_email(person, MESSAGES, env_file=tmp_path / ".env")
+
+    assert address == "hr@example.com"
+    (email,) = FakeGmail.sent_emails
+    assert email["To"] == "hr@example.com"
+    assert email["Subject"] == "[TEST] Your certificate, Person 0"
+    assert "Congratulations Person 0!" in email.get_body().get_content()
+    assert next(email.iter_attachments()).get_filename() == "person_0.pdf"
+
+
+def test_test_email_is_not_remembered_as_sent(tmp_path, monkeypatch):
+    history_file = tmp_path / "history.csv"
+    monkeypatch.setattr(mailer, "HISTORY_FILE", history_file)
+    mailer.send_test_email(make_people(tmp_path, count=1)[0], MESSAGES, env_file=tmp_path / ".env")
+    assert not history_file.exists()
+
+
+def test_test_email_failing_twice_gives_clear_message(tmp_path):
+    FakeGmail.failures_left = 2
+    with pytest.raises(ValueError, match="test email could not be sent"):
+        mailer.send_test_email(make_people(tmp_path, count=1)[0], MESSAGES, env_file=tmp_path / ".env")

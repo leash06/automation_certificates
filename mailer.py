@@ -123,6 +123,23 @@ def send_with_one_retry(email, sender, password):
         return str(error)
 
 
+def send_test_email(person, messages, env_file=ENV_FILE):
+    """Send the email this person would get to HR's own Gmail address. Returns that address.
+
+    It is not added to the history: the real person has received nothing yet.
+    """
+    sender, password = load_gmail_credentials(env_file)
+    check_gmail_login(sender, password)
+    email = build_email(sender, {**person, "email": sender}, messages)
+    # So HR can tell the test apart from a real certificate in their inbox.
+    email.replace_header("Subject", "[TEST] " + email["Subject"])
+    error_text = send_with_one_retry(email, sender, password)
+    if error_text:
+        raise ValueError(f"The test email could not be sent: {error_text}")
+    logger.info("Test email for %s sent to %s", person["email"], sender)
+    return sender
+
+
 def record_sent(person, template_key, history_file=HISTORY_FILE):
     history_file.parent.mkdir(parents=True, exist_ok=True)
     is_new_file = not history_file.exists()

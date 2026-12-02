@@ -19,8 +19,10 @@ import streamlit as st
 from PIL import Image, ImageColor, ImageDraw
 
 from font_library import add_font_file, available_fonts, download_google_font, font_display_name
-from generator import MIN_FONT_SIZE, draw_name, font_sample, generate_certificates, write_name, zip_certificates
-from mailer import find_already_sent, send_certificates
+from generator import (
+    MIN_FONT_SIZE, draw_name, font_sample, generate_certificates, safe_file_name, save_certificate_pdf, write_name, zip_certificates,
+)
+from mailer import find_already_sent, personalise, send_certificates, send_test_email
 from people_loader import EMAIL_HEADERS, NAME_HEADERS, clean_people, find_column, read_people_table
 from placement_canvas import image_data_url, placement_canvas
 from settings_store import load_settings, save_settings, template_key
@@ -719,6 +721,21 @@ def cancel_sending():
     go_to("report")
 
 
+def send_test_to_me(template, person):
+    """Email HR the exact certificate and message this person would get."""
+    # Always the same file name in its own folder, so testing many times
+    # does not fill output/ with copies.
+    pdf_path = OUTPUT_FOLDER / "test_email" / safe_file_name(person["name"])
+    try:
+        with st.spinner("Sending a test email to you..."):
+            save_certificate_pdf(draw_name(template, person["name"], current_settings()), pdf_path)
+            address = send_test_email({**person, "pdf_path": str(pdf_path)}, current_messages())
+    except ValueError as error:
+        st.error(str(error))
+        return
+    st.success(f"Test email sent to {address}, with {person['name']}'s certificate. Check your inbox.", icon=":material/mark_email_read:")
+
+
 def skip_people_already_sent(people):
     """Warn before sending the same certificate twice; return who to send to."""
     already_sent = find_already_sent(people, st.session_state.template_key)
@@ -734,22 +751,43 @@ def skip_people_already_sent(people):
     return [person for person in people if person not in already_sent]
 
 
+def email_preview(person):
+    """Show the email exactly as this person will get it, {name} filled in."""
+    messages = current_messages()
+    with st.container(border=True):
+        st.caption(f":material/visibility: Preview for {person['name']} · {person['email']}")
+        # st.text, not st.markdown: the email is plain text, so * or # typed
+        # by HR must appear as typed, not turn into bold text or a heading.
+        st.text("Subject: " + personalise(messages["subject"], person["name"]))
+        st.text(personalise(messages["message_template"], person["name"]))
+        st.caption(f":material/attach_file: {safe_file_name(person['name'])}")
+
+
 def email_card(template, people):
     with st.container(border=True):
         st.markdown("#### :blue[:material/mail:] Send by email")
         st.caption("Each person gets their own certificate as a PDF attachment.")
         st.text_input("Subject", key="subject")
-        st.text_area("Message template", key="message_template", height=180, help="{name} is replaced by each person's name.")
+        st.text_area("Message", key="message_template", height=180, help="{name} is replaced by each person's name.")
+        email_preview(people[0])
         recipients = skip_people_already_sent(people)
         if not recipients:
             st.info("Everyone in this list already received this certificate. Nothing to send.")
 
-        with st.container(horizontal=True, horizontal_alignment="right"):
-            if st.button("Save message", icon=":material/save:"):
+        # Small actions first, then one wide main button, so the order of
+        # the steps is clear: check the message, test it, then send.
+        with st.container(horizontal=True):
+            if st.button("Save message", icon=":material/save:", width="stretch"):
                 save_settings(st.session_state.template_key, current_messages())
                 logger.info("Saved email message for template %s", st.session_state.template_key)
                 st.toast("Message saved for this template.", icon=":material/check_circle:")
-            send_clicked = st.button(f"Send {len(recipients)} emails", icon=":material/send:", type="primary", disabled=not recipients)
+            test_clicked = st.button("Send me a test", icon=":material/forward_to_inbox:", width="stretch")
+        st.caption(f"The test sends {people[0]['name']}'s email to your own Gmail address only.")
+        if test_clicked:
+            send_test_to_me(template, people[0])
+        send_clicked = st.button(
+            f"Send {len(recipients)} emails", icon=":material/send:", type="primary", disabled=not recipients, width="stretch"
+        )
         if send_clicked:
             generated = create_certificates(template, recipients)
             if generated and send_emails(generated, already_sent=[]):
