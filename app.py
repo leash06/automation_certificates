@@ -18,16 +18,28 @@ import pandas as pd
 import streamlit as st
 from PIL import Image, ImageColor, ImageDraw
 
-from font_library import add_font_file, available_fonts, download_google_font, font_display_name
-from generator import (
-    MIN_FONT_SIZE, draw_name, font_sample, generate_certificates, safe_file_name, save_certificate_pdf, write_name, zip_certificates,
-)
-from mailer import find_already_sent, personalise, send_certificates, send_test_email
-from people_loader import EMAIL_HEADERS, NAME_HEADERS, clean_people, find_column, read_people_table
-from placement_canvas import image_data_url, placement_canvas
-from settings_store import load_settings, save_settings, template_key
-from template_loader import load_template
-from theme_toggle import theme_toggle
+try:
+    from font_library import add_font_file, available_fonts, download_google_font, font_display_name
+    from generator import (
+        MIN_FONT_SIZE, draw_name, font_sample, generate_certificates, safe_file_name, save_certificate_pdf, write_name, zip_certificates,
+    )
+    from mailer import find_already_sent, personalise, send_certificates, send_test_email
+    from people_loader import EMAIL_HEADERS, NAME_HEADERS, clean_people, find_column, read_people_table
+    from placement_canvas import image_data_url, placement_canvas
+    from settings_store import load_settings, save_settings, template_key
+    from template_loader import load_template
+    from theme_toggle import theme_toggle
+except ModuleNotFoundError as error:
+    # A library is missing when the app is started with another Python than
+    # the project's .venv (e.g. a plain "streamlit run app.py"). Say how to
+    # start it correctly instead of showing a confusing error.
+    st.error(
+        f"The app was started with the wrong Python: the library '{error.name}' is missing. "
+        "Stop it (Ctrl+C in its terminal), then start it with run.bat: double-click it, "
+        "or type .\\run.bat in the certificate-automation folder.",
+        icon=":material/terminal:",
+    )
+    st.stop()
 
 PROJECT_FOLDER = Path(__file__).parent
 OUTPUT_FOLDER = PROJECT_FOLDER / "output"
